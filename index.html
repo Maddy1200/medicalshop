@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Medical Shop Pro - Cloud Sync</title>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <style>
+        :root { --primary: #2c3e50; --success: #27ae60; --danger: #e74c3c; --cash: #f39c12; --upi: #673ab7; --light: #f4f7f6; }
+        body { font-family: sans-serif; background: var(--light); margin: 0; padding-bottom: 80px; }
+        .page { display: none; padding: 15px; max-width: 450px; margin: auto; }
+        .page.active { display: block; }
+        .box { background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); margin-bottom: 15px; }
+        input { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #ddd; box-sizing: border-box; font-size: 16px; }
+        .btn { width: 100%; padding: 15px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; color: white; margin-top: 10px; }
+        .navbar { display: flex; background: var(--primary); position: fixed; bottom: 0; width: 100%; height: 65px; z-index: 100; }
+        .nav-item { flex: 1; color: white; background: none; border: none; opacity: 0.5; font-size: 10px; font-weight: bold; text-transform: uppercase; }
+        .nav-item.active { opacity: 1; border-top: 4px solid var(--success); }
+        #authOverlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: white; z-index: 1000; display: flex; align-items: center; justify-content: center; }
+        .item-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+        h3 { margin: 0 0 10px 0; color: var(--primary); font-size: 18px; border-bottom: 2px solid #eee; padding-bottom: 5px; }
+        .total-text { font-size: 24px; font-weight: bold; text-align: center; margin: 10px 0; color: var(--primary); }
+        .staff-tag { font-size: 11px; color: #7f8c8d; }
+    </style>
+</head>
+<body>
+
+<div id="authOverlay">
+    <div class="box" style="width: 85%;">
+        <h2 style="text-align: center;">Staff Login</h2>
+        <input type="text" id="staffName" placeholder="Enter Your Name (e.g. Adam)">
+        <input type="email" id="loginEmail" placeholder="Email">
+        <input type="password" id="loginPass" placeholder="Password">
+        <button class="btn" style="background: var(--primary);" onclick="handleLogin()">LOGIN</button>
+        <p id="authError" style="color: red; font-size: 13px; text-align: center; margin-top: 10px;"></p>
+    </div>
+</div>
+
+<div id="calcPage" class="page active">
+    <div class="box">
+        <h3 id="welcomeHeader">Billing Calculator</h3>
+        <input type="number" id="stripPrice" placeholder="Strip MRP">
+        <input type="number" id="packSize" value="10" placeholder="Pills in Strip">
+        <input type="number" id="qty" placeholder="Tablets Count">
+        <button class="btn" style="background: var(--success);" onclick="addItem()">+ Add to Bill</button>
+    </div>
+    <div class="box">
+        <h3>Current Bill</h3>
+        <div id="itemList"></div>
+        <div class="total-text" id="finalDisplay">Total: ₹0.00</div>
+        <input type="number" id="discountPercent" placeholder="Discount % (optional)" oninput="updateBillTotal()">
+        <div style="display:flex; gap:10px;">
+            <button class="btn" style="background: var(--cash);" onclick="finishBill('Cash')">SAVE CASH</button>
+            <button class="btn" style="background: var(--upi);" onclick="finishBill('UPI')">SAVE UPI</button>
+        </div>
+    </div>
+</div>
+
+<div id="manualPage" class="page">
+    <div class="box">
+        <h3>Manual Direct Entry</h3>
+        <p style="font-size: 12px; color: #666;">Enter total amount directly (e.g., 10, 50, 100).</p>
+        <input type="number" id="manualAmount" placeholder="Enter Amount (₹)">
+        <div style="display:flex; gap:10px; margin-top: 10px;">
+            <button class="btn" style="background: var(--cash);" onclick="saveManual('Cash')">SAVE CASH</button>
+            <button class="btn" style="background: var(--upi);" onclick="saveManual('UPI')">SAVE UPI</button>
+        </div>
+    </div>
+</div>
+
+<div id="logPage" class="page">
+    <div class="box">
+        <h3>Sales Log</h3>
+        <input type="date" id="dateFilter" onchange="loadDailySales()">
+        <div style="display: flex; gap: 10px; margin-top: 10px;">
+            <div style="flex:1; background: var(--cash); color:white; padding: 10px; border-radius: 8px; text-align:center;">Cash: <br><span id="cashTotal">₹0</span></div>
+            <div style="flex:1; background: var(--upi); color:white; padding: 10px; border-radius: 8px; text-align:center;">UPI: <br><span id="upiTotal">₹0</span></div>
+        </div>
+    </div>
+    <div class="box" id="salesList"></div>
+    <button class="btn" style="background: var(--danger);" onclick="handleLogout()">LOGOUT</button>
+</div>
+
+<nav class="navbar" id="mainNav" style="display: none;">
+    <button class="nav-item active" onclick="showPage('calcPage', this)">Calculator</button>
+    <button class="nav-item" onclick="showPage('manualPage', this)">Manual</button>
+    <button class="nav-item" onclick="showPage('logPage', this)">Sales Log</button>
+</nav>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyDEM8y29KK1srdzcRvNie_hreK5n9xou6E",
+  authDomain: "medicalshopsync.firebaseapp.com",
+  projectId: "medicalshopsync",
+  storageBucket: "medicalshopsync.firebasestorage.app",
+  messagingSenderId: "413383179685",
+  appId: "1:413383179685:web:f0a3ec64296b292933fc4c"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const db = firebase.firestore();
+
+let currentStaff = "";
+
+function handleLogin() {
+    const name = document.getElementById('staffName').value;
+    const email = document.getElementById('loginEmail').value;
+    const pass = document.getElementById('loginPass').value;
+    if(!name) return alert("Please enter your name!");
+    currentStaff = name;
+    auth.signInWithEmailAndPassword(email, pass).catch(err => {
+        document.getElementById('authError').innerText = err.message;
+    });
+}
+
+auth.onAuthStateChanged(user => {
+    if (user) {
+        document.getElementById('authOverlay').style.display = 'none';
+        document.getElementById('mainNav').style.display = 'flex';
+        document.getElementById('welcomeHeader').innerText = "Shop Active - " + currentStaff;
+    } else {
+        document.getElementById('authOverlay').style.display = 'flex';
+    }
+});
+
+function handleLogout() { auth.signOut(); }
+
+let billItems = [];
+function addItem() {
+    const p = parseFloat(document.getElementById('stripPrice').value);
+    const s = parseFloat(document.getElementById('packSize').value);
+    const q = parseFloat(document.getElementById('qty').value);
+    if(p && s && q) {
+        billItems.push({amt: (p/s)*q});
+        updateBillTotal();
+        document.getElementById('stripPrice').value = '';
+        document.getElementById('qty').value = '';
+    }
+}
+
+function updateBillTotal() {
+    let subtotal = billItems.reduce((sum, item) => sum + item.amt, 0);
+    const disc = parseFloat(document.getElementById('discountPercent').value) || 0;
+    let final = subtotal - (subtotal * (disc / 100));
+    document.getElementById('itemList').innerHTML = billItems.map((item, i) => `<div class="item-row"><span>Item ${i+1}</span><span>₹${item.amt.toFixed(2)}</span></div>`).join('');
+    document.getElementById('finalDisplay').innerText = "Total: ₹" + final.toFixed(2);
+}
+
+function finishBill(mode) {
+    const amountText = document.getElementById('finalDisplay').innerText;
+    const amount = parseFloat(amountText.replace("Total: ₹", ""));
+    if(amount <= 0) return alert("Add items first");
+    saveToFirebase(amount, mode);
+    billItems = [];
+    document.getElementById('discountPercent').value = '';
+    updateBillTotal();
+}
+
+// Manual Save Function
+function saveManual(mode) {
+    const amount = parseFloat(document.getElementById('manualAmount').value);
+    if(!amount) return alert("Enter amount!");
+    saveToFirebase(amount, mode);
+    document.getElementById('manualAmount').value = '';
+    alert("Saved ₹" + amount + " as " + mode);
+}
+
+// Universal Save to Firestore
+function saveToFirebase(amt, mode) {
+    db.collection("sales").add({
+        uid: auth.currentUser.uid,
+        staff: currentStaff,
+        amount: amt,
+        mode: mode,
+        date: new Date().toISOString().split('T')[0],
+        time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}),
+        timestamp: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(err => alert("Error: " + err.message));
+}
+
+function loadDailySales() {
+    const date = document.getElementById('dateFilter').value;
+    db.collection("sales").where("date", "==", date).orderBy("timestamp", "desc").onSnapshot(snap => {
+        let cash = 0, upi = 0, html = "";
+        snap.forEach(doc => {
+            const s = doc.data();
+            if(s.mode === "Cash") cash += s.amount; else upi += s.amount;
+            html += `<div class="item-row">
+                <span><b>${s.time}</b><br><small class="staff-tag">By: ${s.staff || 'Unknown'}</small></span>
+                <span>₹${s.amount.toFixed(2)} (${s.mode})</span>
+            </div>`;
+        });
+        document.getElementById('cashTotal').innerText = "₹" + cash.toFixed(2);
+        document.getElementById('upiTotal').innerText = "₹" + upi.toFixed(2);
+        document.getElementById('salesList').innerHTML = html || "<p style='text-align:center'>No sales.</p>";
+    });
+}
+
+function showPage(id, btn) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    btn.classList.add('active');
+    if(id === 'logPage') { document.getElementById('dateFilter').valueAsDate = new Date(); loadDailySales(); }
+}
+</script>
+</body>
+</html>
